@@ -2,11 +2,13 @@
 
 from datetime import datetime, timezone
 import json
+import logging
 import uuid
-from flask import Blueprint, current_app, jsonify, request
+from flask import Blueprint, current_app, g, jsonify, request
 from app.db import get_connection
 
 api_bp = Blueprint("api", __name__)
+logger = logging.getLogger("orderflow.routes")
 
 TAX_RATE = 0.08
 PROMO_DISCOUNTS = {
@@ -48,14 +50,23 @@ def create_order():
     data = request.get_json(silent=True) or {}
     customer_email = data.get("customer_email", "")
     items = data.get("items", [])
+    logger.debug(
+        "Processing order payload: customer_email=%s item_count=%s has_promo_key=%s promo_type=%s",
+        customer_email,
+        len(items) if isinstance(items, list) else type(items).__name__,
+        "promo_code" in data,
+        type(data.get("promo_code")).__name__,
+    )
     promo_code = data.get("promo_code", "").strip().upper()
 
     if not customer_email or not items:
+        logger.warning("Order validation failed: missing customer_email or items")
         return jsonify({"error": "customer_email and items are required"}), 400
 
     discount_rate = 0.0
     if promo_code:
         if promo_code not in PROMO_DISCOUNTS:
+            logger.warning("Rejected order due to invalid promo_code=%s", promo_code)
             return jsonify({"error": f"Invalid promo code: {promo_code}"}), 400
         discount_rate = PROMO_DISCOUNTS[promo_code]
 
@@ -70,6 +81,7 @@ def create_order():
                 (item.get("product_id"),),
             ).fetchone()
             if product is None:
+                logger.warning("Order rejected: unknown product_id=%s", item.get("product_id"))
                 return (
                     jsonify({"error": f"Unknown product: {item.get('product_id')}"}),
                     404,
@@ -116,6 +128,15 @@ def create_order():
             ),
         )
         conn.commit()
+        logger.info(
+            "Order confirmed: order_id=%s subtotal=%.2f discount=%.2f tax=%.2f total=%.2f promo_code=%s",
+            order_id,
+            subtotal,
+            discount_amount,
+            tax_amount,
+            total_amount,
+            promo_code or "NONE",
+        )
 
     return (
         jsonify(
