@@ -1,0 +1,138 @@
+"""API route definitions for OrderFlow API."""
+
+from datetime import datetime, timezone
+import json
+import uuid
+from flask import Blueprint, current_app, jsonify, request
+from app.db import get_connection
+
+api_bp = Blueprint("api", __name__)
+
+TAX_RATE = 0.08
+
+
+@api_bp.get("/health")
+def health_check():
+    """Return service health and SQLite database connectivity status."""
+    db_path = current_app.config["DATABASE_PATH"]
+    with get_connection(db_path) as conn:
+        conn.execute("SELECT 1").fetchone()
+    return jsonify(
+        {
+            "status": "healthy",
+            "service": current_app.config["APP_NAME"],
+            "environment": current_app.config["APP_ENV"],
+            "database": "connected",
+        }
+    )
+
+
+@api_bp.get("/api/products")
+def list_products():
+    """Return all available catalog products."""
+    db_path = current_app.config["DATABASE_PATH"]
+    with get_connection(db_path) as conn:
+        rows = conn.execute(
+            "SELECT id, name, unit_price, stock FROM products ORDER BY id"
+        ).fetchall()
+    return jsonify({"products": [dict(row) for row in rows]})
+
+
+@api_bp.post("/api/orders")
+def create_order():
+    """Create a customer order and return the calculated invoice."""
+    data = request.get_json(silent=True) or {}
+    customer_email = data.get("customer_email", "")
+    items = data.get("items", [])
+
+    if not customer_email or not items:
+        return jsonify({"error": "customer_email and items are required"}), 400
+
+    db_path = current_app.config["DATABASE_PATH"]
+    line_items = []
+    subtotal = 0.0
+
+    with get_connection(db_path) as conn:
+        for item in items:
+            product = conn.execute(
+                "SELECT id, name, unit_price, stock FROM products WHERE id = ?",
+                (item.get("product_id"),),
+            ).fetchone()
+            if product is None:
+                return (
+                    jsonify({"error": f"Unknown product: {item.get('product_id')}"}),
+                    404,
+                )
+            quantity = int(item.get("quantity", 1))
+            line_total = round(product["unit_price"] * quantity, 2)
+            subtotal = round(subtotal + line_total, 2)
+            line_items.append(
+                {
+                    "product_id": product["id"],
+                    "name": product["name"],
+                    "quantity": quantity,
+                    "unit_price": product["unit_price"],
+                    "line_total": line_total,
+                }
+            )
+
+        tax_amount = round(subtotal * TAX_RATE, 2)
+        total_amount = round(subtotal + tax_amount, 2)
+        order_id = f"ORD-{uuid.uuid4().hex[:8].upper()}"
+        created_at = datetime.now(timezone.utc).isoformat()
+
+        conn.execute(
+            """
+            INSERT INTO orders (
+                id, customer_email, items_json, subtotal,
+                discount_amount, tax_amount, total_amount,
+                promo_code, status, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                order_id,
+                customer_email,
+                json.dumps(line_items),
+                subtotal,
+                0.0,
+                tax_amount,
+                total_amount,
+                None,
+                "confirmed",
+                created_at,
+            ),
+        )
+        conn.commit()
+
+    return (
+        jsonify(
+            {
+                "order_id": order_id,
+                "customer_email": customer_email,
+                "items": line_items,
+                "subtotal": subtotal,
+                "discount_amount": 0.0,
+                "tax_amount": tax_amount,
+                "total_amount": total_amount,
+                "status": "confirmed",
+                "created_at": created_at,
+            }
+        ),
+        201,
+    )
+
+
+@api_bp.get("/api/orders/<order_id>")
+def get_order(order_id: str):
+    """Fetch a persisted order by its order ID."""
+    db_path = current_app.config["DATABASE_PATH"]
+    with get_connection(db_path) as conn:
+        row = conn.execute(
+            "SELECT * FROM orders WHERE id = ?", (order_id,)
+        ).fetchone()
+    if row is None:
+        return jsonify({"error": f"Order {order_id} not found"}), 404
+
+    order = dict(row)
+    order["items"] = json.loads(order.pop("items_json"))
+    return jsonify(order)
