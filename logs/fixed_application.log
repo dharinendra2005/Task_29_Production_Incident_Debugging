@@ -1,0 +1,23 @@
+2026-12-15T22:35:12 | INFO     | request_id=system | orderflow | Application initialized: service=OrderFlow API env=development db=C:\Users\ADMIN\Documents\Task_29_Production_Incident_Debugging\data\repro_incident.db
+2026-12-15T22:35:13 | INFO     | request_id=req-45c2a7f8 | orderflow | Incoming request: method=GET path=/health
+2026-12-15T22:35:13 | INFO     | request_id=req-45c2a7f8 | orderflow | Request completed: method=GET path=/health status=200 duration_ms=9.59
+2026-12-15T22:35:13 | INFO     | request_id=req-ba266042 | orderflow | Incoming request: method=GET path=/health
+2026-12-15T22:35:13 | INFO     | request_id=req-ba266042 | orderflow | Request completed: method=GET path=/health status=200 duration_ms=12.73
+2026-12-15T22:35:13 | INFO     | request_id=req-c7d2d5f8 | orderflow | Incoming request: method=GET path=/api/products
+2026-12-15T22:35:13 | INFO     | request_id=req-c7d2d5f8 | orderflow | Request completed: method=GET path=/api/products status=200 duration_ms=2.68
+2026-12-15T22:35:13 | INFO     | request_id=req-58a35ae8 | orderflow | Incoming request: method=POST path=/api/orders
+2026-12-15T22:35:13 | DEBUG    | request_id=req-58a35ae8 | orderflow.routes | Processing order payload: customer_email=alice@example.com item_count=1 has_promo_key=False promo_type=NoneType
+2026-12-15T22:35:13 | INFO     | request_id=req-58a35ae8 | orderflow.routes | Order confirmed: order_id=ORD-7E5488F9 subtotal=79.99 discount=0.00 tax=6.40 total=86.39 promo_code=NONE
+2026-12-15T22:35:13 | INFO     | request_id=req-58a35ae8 | orderflow | Request completed: method=POST path=/api/orders status=201 duration_ms=9.86
+2026-12-15T22:35:13 | INFO     | request_id=req-9ab0d8ea | orderflow | Incoming request: method=POST path=/api/orders
+2026-12-15T22:35:13 | DEBUG    | request_id=req-9ab0d8ea | orderflow.routes | Processing order payload: customer_email=bob@example.com item_count=1 has_promo_key=True promo_type=str
+2026-12-15T22:35:13 | INFO     | request_id=req-9ab0d8ea | orderflow.routes | Order confirmed: order_id=ORD-687B608F subtotal=79.00 discount=7.90 tax=5.69 total=76.79 promo_code=SAVE10
+2026-12-15T22:35:13 | INFO     | request_id=req-9ab0d8ea | orderflow | Request completed: method=POST path=/api/orders status=201 duration_ms=14.74
+2026-12-15T22:35:13 | INFO     | request_id=req-f36a97e2 | orderflow | Incoming request: method=POST path=/api/orders
+2026-12-15T22:35:13 | DEBUG    | request_id=req-f36a97e2 | orderflow.routes | Processing order payload: customer_email=charlie@example.com item_count=1 has_promo_key=True promo_type=str
+2026-12-15T22:35:13 | WARNING  | request_id=req-f36a97e2 | orderflow.routes | Order validation failed: reason=Invalid promo code: EXPIRED99
+2026-12-15T22:35:13 | WARNING  | request_id=req-f36a97e2 | orderflow | Request completed: method=POST path=/api/orders status=400 duration_ms=0.82
+2026-12-15T22:35:13 | INFO     | request_id=req-ba5d7356 | orderflow | Incoming request: method=POST path=/api/orders
+2026-12-15T22:35:13 | DEBUG    | request_id=req-ba5d7356 | orderflow.routes | Processing order payload: customer_email=dana@example.com item_count=1 has_promo_key=True promo_type=NoneType
+2026-12-15T22:35:13 | INFO     | request_id=req-ba5d7356 | orderflow.routes | Order confirmed: order_id=ORD-6514E299 subtotal=329.00 discount=0.00 tax=26.32 total=355.32 promo_code=NONE
+2026-12-15T22:35:13 | INFO     | request_id=req-ba5d7356 | orderflow | Request completed: method=POST path=/api/orders status=201 duration_ms=6.01

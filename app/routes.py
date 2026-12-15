@@ -1,10 +1,11 @@
-"""API route definitions for OrderFlow API."""
+"""API route definitions and input validation helpers for OrderFlow API."""
 
 from datetime import datetime, timezone
 import json
 import logging
+import sqlite3
 import uuid
-from flask import Blueprint, current_app, g, jsonify, request
+from flask import Blueprint, current_app, jsonify, request
 from app.db import get_connection
 
 api_bp = Blueprint("api", __name__)
@@ -17,12 +18,86 @@ PROMO_DISCOUNTS = {
 }
 
 
+def _normalize_promo_code(raw_promo: object) -> tuple[str | None, str | None]:
+    """Validate and normalize an optional promo_code value.
+
+    Returns (normalized_code, error_message).
+    """
+    if raw_promo is None:
+        return None, None
+    if not isinstance(raw_promo, str):
+        return None, "promo_code must be a string or null"
+
+    normalized = raw_promo.strip().upper()
+    if not normalized:
+        return None, None
+    if normalized not in PROMO_DISCOUNTS:
+        return None, f"Invalid promo code: {normalized}"
+    return normalized, None
+
+
+def _validate_order_payload(data: object) -> tuple[dict | None, str | None]:
+    """Validate order creation JSON payload and return normalized fields."""
+    if not isinstance(data, dict):
+        return None, "Request body must be a valid JSON object"
+
+    raw_email = data.get("customer_email")
+    if not isinstance(raw_email, str) or "@" not in raw_email.strip():
+        return None, "A valid customer_email is required"
+    customer_email = raw_email.strip()
+
+    items = data.get("items")
+    if not isinstance(items, list) or len(items) == 0:
+        return None, "items must be a non-empty list"
+
+    normalized_items = []
+    for item in items:
+        if not isinstance(item, dict):
+            return None, "Each item must be a JSON object"
+        product_id = item.get("product_id")
+        if not isinstance(product_id, str) or not product_id.strip():
+            return None, "Each item must include a valid product_id"
+
+        quantity = item.get("quantity", 1)
+        if isinstance(quantity, bool) or not isinstance(quantity, int) or quantity <= 0:
+            return None, "Item quantity must be a positive integer"
+
+        normalized_items.append(
+            {"product_id": product_id.strip(), "quantity": quantity}
+        )
+
+    promo_code, promo_err = _normalize_promo_code(data.get("promo_code"))
+    if promo_err:
+        return None, promo_err
+
+    return {
+        "customer_email": customer_email,
+        "items": normalized_items,
+        "promo_code": promo_code,
+    }, None
+
+
 @api_bp.get("/health")
 def health_check():
     """Return service health and SQLite database connectivity status."""
     db_path = current_app.config["DATABASE_PATH"]
-    with get_connection(db_path) as conn:
-        conn.execute("SELECT 1").fetchone()
+    try:
+        with get_connection(db_path) as conn:
+            conn.execute("SELECT 1").fetchone()
+    except sqlite3.Error as exc:
+        logger.critical("Health check database failure: error=%s", exc, exc_info=True)
+        return (
+            jsonify(
+                {
+                    "status": "unhealthy",
+                    "service": current_app.config["APP_NAME"],
+                    "environment": current_app.config["APP_ENV"],
+                    "database": "disconnected",
+                }
+            ),
+            503,
+        )
+
     return jsonify(
         {
             "status": "healthy",
@@ -46,29 +121,30 @@ def list_products():
 
 @api_bp.post("/api/orders")
 def create_order():
-    """Create a customer order and return the calculated invoice."""
-    data = request.get_json(silent=True) or {}
-    customer_email = data.get("customer_email", "")
-    items = data.get("items", [])
-    logger.debug(
-        "Processing order payload: customer_email=%s item_count=%s has_promo_key=%s promo_type=%s",
-        customer_email,
-        len(items) if isinstance(items, list) else type(items).__name__,
-        "promo_code" in data,
-        type(data.get("promo_code")).__name__,
-    )
-    promo_code = data.get("promo_code", "").strip().upper()
+    """Validate payload, calculate pricing, persist order, and return invoice."""
+    raw_data = request.get_json(silent=True)
+    if raw_data is None:
+        logger.warning("Order validation failed: missing or invalid JSON body")
+        return jsonify({"error": "Request body must be valid JSON"}), 400
 
-    if not customer_email or not items:
-        logger.warning("Order validation failed: missing customer_email or items")
-        return jsonify({"error": "customer_email and items are required"}), 400
+    if isinstance(raw_data, dict):
+        logger.debug(
+            "Processing order payload: customer_email=%s item_count=%s has_promo_key=%s promo_type=%s",
+            raw_data.get("customer_email"),
+            len(raw_data.get("items")) if isinstance(raw_data.get("items"), list) else type(raw_data.get("items")).__name__,
+            "promo_code" in raw_data,
+            type(raw_data.get("promo_code")).__name__,
+        )
 
-    discount_rate = 0.0
-    if promo_code:
-        if promo_code not in PROMO_DISCOUNTS:
-            logger.warning("Rejected order due to invalid promo_code=%s", promo_code)
-            return jsonify({"error": f"Invalid promo code: {promo_code}"}), 400
-        discount_rate = PROMO_DISCOUNTS[promo_code]
+    validated, validation_err = _validate_order_payload(raw_data)
+    if validation_err or validated is None:
+        logger.warning("Order validation failed: reason=%s", validation_err)
+        return jsonify({"error": validation_err}), 400
+
+    customer_email = validated["customer_email"]
+    items = validated["items"]
+    promo_code = validated["promo_code"]
+    discount_rate = PROMO_DISCOUNTS[promo_code] if promo_code else 0.0
 
     db_path = current_app.config["DATABASE_PATH"]
     line_items = []
@@ -78,15 +154,31 @@ def create_order():
         for item in items:
             product = conn.execute(
                 "SELECT id, name, unit_price, stock FROM products WHERE id = ?",
-                (item.get("product_id"),),
+                (item["product_id"],),
             ).fetchone()
             if product is None:
-                logger.warning("Order rejected: unknown product_id=%s", item.get("product_id"))
+                logger.warning("Order rejected: unknown product_id=%s", item["product_id"])
                 return (
-                    jsonify({"error": f"Unknown product: {item.get('product_id')}"}),
+                    jsonify({"error": f"Unknown product: {item['product_id']}"}),
                     404,
                 )
-            quantity = int(item.get("quantity", 1))
+            quantity = item["quantity"]
+            if quantity > product["stock"]:
+                logger.warning(
+                    "Order rejected: insufficient stock product_id=%s requested=%s available=%s",
+                    product["id"],
+                    quantity,
+                    product["stock"],
+                )
+                return (
+                    jsonify(
+                        {
+                            "error": f"Insufficient stock for {product['id']}: requested {quantity}, available {product['stock']}"
+                        }
+                    ),
+                    400,
+                )
+
             line_total = round(product["unit_price"] * quantity, 2)
             subtotal = round(subtotal + line_total, 2)
             line_items.append(
@@ -122,7 +214,7 @@ def create_order():
                 discount_amount,
                 tax_amount,
                 total_amount,
-                promo_code or None,
+                promo_code,
                 "confirmed",
                 created_at,
             ),
@@ -148,7 +240,7 @@ def create_order():
                 "discount_amount": discount_amount,
                 "tax_amount": tax_amount,
                 "total_amount": total_amount,
-                "promo_code": promo_code or None,
+                "promo_code": promo_code,
                 "status": "confirmed",
                 "created_at": created_at,
             }
