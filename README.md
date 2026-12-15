@@ -89,7 +89,7 @@ However, when a client (such as a web checkout form with an empty optional promo
 ### 1. Clone and Enter Project Folder
 
 ```powershell
-git clone <your-public-repo-url>
+git clone https://github.com/dharinendra2005/Task_29_Production_Incident_Debugging.git
 cd Task_29_Production_Incident_Debugging
 ```
 
@@ -248,10 +248,10 @@ Latest verified result: **30 passed** across:
 
 ## Publishing to GitHub
 
-This repository is initialized locally with a clean commit history and `.gitignore`. To publish to your public GitHub repository:
+Repository URL: https://github.com/dharinendra2005/Task_29_Production_Incident_Debugging
 
 ```powershell
-git remote add origin https://github.com/<your-username>/Task_29_Production_Incident_Debugging.git
+git remote add origin https://github.com/dharinendra2005/Task_29_Production_Incident_Debugging.git
 git push -u origin main
 ```
 
