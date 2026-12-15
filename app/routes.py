@@ -9,6 +9,10 @@ from app.db import get_connection
 api_bp = Blueprint("api", __name__)
 
 TAX_RATE = 0.08
+PROMO_DISCOUNTS = {
+    "SAVE10": 0.10,
+    "VIP20": 0.20,
+}
 
 
 @api_bp.get("/health")
@@ -44,9 +48,16 @@ def create_order():
     data = request.get_json(silent=True) or {}
     customer_email = data.get("customer_email", "")
     items = data.get("items", [])
+    promo_code = data.get("promo_code", "").strip().upper()
 
     if not customer_email or not items:
         return jsonify({"error": "customer_email and items are required"}), 400
+
+    discount_rate = 0.0
+    if promo_code:
+        if promo_code not in PROMO_DISCOUNTS:
+            return jsonify({"error": f"Invalid promo code: {promo_code}"}), 400
+        discount_rate = PROMO_DISCOUNTS[promo_code]
 
     db_path = current_app.config["DATABASE_PATH"]
     line_items = []
@@ -76,8 +87,10 @@ def create_order():
                 }
             )
 
-        tax_amount = round(subtotal * TAX_RATE, 2)
-        total_amount = round(subtotal + tax_amount, 2)
+        discount_amount = round(subtotal * discount_rate, 2)
+        taxable_amount = round(subtotal - discount_amount, 2)
+        tax_amount = round(taxable_amount * TAX_RATE, 2)
+        total_amount = round(taxable_amount + tax_amount, 2)
         order_id = f"ORD-{uuid.uuid4().hex[:8].upper()}"
         created_at = datetime.now(timezone.utc).isoformat()
 
@@ -94,10 +107,10 @@ def create_order():
                 customer_email,
                 json.dumps(line_items),
                 subtotal,
-                0.0,
+                discount_amount,
                 tax_amount,
                 total_amount,
-                None,
+                promo_code or None,
                 "confirmed",
                 created_at,
             ),
@@ -111,9 +124,10 @@ def create_order():
                 "customer_email": customer_email,
                 "items": line_items,
                 "subtotal": subtotal,
-                "discount_amount": 0.0,
+                "discount_amount": discount_amount,
                 "tax_amount": tax_amount,
                 "total_amount": total_amount,
+                "promo_code": promo_code or None,
                 "status": "confirmed",
                 "created_at": created_at,
             }
